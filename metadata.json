@@ -1,0 +1,6 @@
+{
+  "name": "AfterCall — Post-Call Automation Blueprint",
+  "description": "Phase 1 architecture, Firestore & Storage security rules, local Drift SQLite schema, and interactive mobile preview for automated post-call WhatsApp and SMS follow-ups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

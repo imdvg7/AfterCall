@@ -1,0 +1,211 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // Shared Helpers
+    // -------------------------------------------------------------------------
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidE164(phone) {
+      return phone is string && phone.matches('^\\+[1-9][0-9]{6,14}$');
+    }
+
+    function isValidHttpsUrl(url) {
+      return url is string
+        && url.size() >= 8
+        && url.size() <= 2048
+        && url.matches('^https://.+');
+    }
+
+    function hasImmutableCreatedAt() {
+      return resource == null || request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    // -------------------------------------------------------------------------
+    // Strict Per-User Isolation: /users/{userId}/...
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+
+      allow create: if isOwner(userId)
+        && isValidString(request.resource.data.email, 3, 254)
+        && (!('displayName' in request.resource.data)
+            || isValidString(request.resource.data.displayName, 0, 120))
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
+
+      allow update: if isOwner(userId)
+        && hasImmutableCreatedAt()
+        && isValidString(request.resource.data.email, 3, 254)
+        && request.resource.data.updatedAt is timestamp;
+
+      allow delete: if isOwner(userId);
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/settings/automation
+      // Single document holding repeatGapDays, call triggers, and channel flags
+      // -----------------------------------------------------------------------
+      match /settings/{docId} {
+        allow read: if isOwner(userId) && docId == 'automation';
+
+        allow create, update: if isOwner(userId)
+          && docId == 'automation'
+          && request.resource.data.masterEnabled is bool
+          && request.resource.data.triggerIncoming is bool
+          && request.resource.data.triggerOutgoing is bool
+          && request.resource.data.triggerMissed is bool
+          && request.resource.data.whatsappEnabled is bool
+          && request.resource.data.smsEnabled is bool
+          && request.resource.data.skipSavedContacts is bool
+          && request.resource.data.sendOnceEver is bool
+          && request.resource.data.repeatGapDays is int
+          && request.resource.data.repeatGapDays >= 0
+          && request.resource.data.repeatGapDays <= 365
+          && request.resource.data.dailySmsCap is int
+          && request.resource.data.dailySmsCap >= 1
+          && request.resource.data.dailySmsCap <= 1000
+          && request.resource.data.smsSimSlot is int
+          && request.resource.data.smsSimSlot >= -1
+          && request.resource.data.smsSimSlot <= 1
+          && (!('smsSimSubscriptionId' in request.resource.data)
+              || request.resource.data.smsSimSubscriptionId == null
+              || request.resource.data.smsSimSubscriptionId is int)
+          && (!('smsSenderNumber' in request.resource.data)
+              || request.resource.data.smsSenderNumber == null
+              || isValidE164(request.resource.data.smsSenderNumber))
+          && request.resource.data.whatsappSimSlot is int
+          && request.resource.data.whatsappSimSlot >= -1
+          && request.resource.data.whatsappSimSlot <= 1
+          && (!('whatsappSenderNumber' in request.resource.data)
+              || request.resource.data.whatsappSenderNumber == null
+              || isValidE164(request.resource.data.whatsappSenderNumber))
+          && (!('whatsappPhoneNumberId' in request.resource.data)
+              || request.resource.data.whatsappPhoneNumberId == null
+              || isValidString(request.resource.data.whatsappPhoneNumberId, 1, 64))
+          && (!('whatsappLocalPackage' in request.resource.data)
+              || request.resource.data.whatsappLocalPackage in ['com.whatsapp', 'com.whatsapp.w4b'])
+          && request.resource.data.defaultCountryIso is string
+          && request.resource.data.defaultCountryIso.size() == 2
+          && request.resource.data.updatedAt is timestamp;
+
+        allow delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/assets/{assetId}
+      // Reusable Text Contact Cards, Card Images (<= 500 KB), and Business Links
+      // -----------------------------------------------------------------------
+      match /assets/{assetId} {
+        allow read: if isOwner(userId);
+
+        allow create, update: if isOwner(userId)
+          && hasImmutableCreatedAt()
+          && request.resource.data.type in ['text_card', 'card_image', 'business_link']
+          && isValidString(request.resource.data.title, 1, 80)
+          && request.resource.data.isActive is bool
+          && request.resource.data.sortOrder is int
+          && request.resource.data.sortOrder >= 0
+          && (
+            (request.resource.data.type == 'text_card'
+              && isValidString(request.resource.data.textBody, 1, 2000))
+            || (request.resource.data.type == 'business_link'
+              && isValidHttpsUrl(request.resource.data.url))
+            || (request.resource.data.type == 'card_image'
+              && isValidString(request.resource.data.storagePath, 5, 512)
+              && request.resource.data.fileSizeBytes is int
+              && request.resource.data.fileSizeBytes > 0
+              && request.resource.data.fileSizeBytes <= 512000)
+          )
+          && request.resource.data.createdAt is timestamp
+          && request.resource.data.updatedAt is timestamp;
+
+        allow delete: if isOwner(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/blocklist/{phoneE164}
+      // Document ID is the normalized E.164 phone number (e.g., +919876543210)
+      // -----------------------------------------------------------------------
+      match /blocklist/{phoneE164} {
+        allow read: if isOwner(userId);
+
+        allow create, update: if isOwner(userId)
+          && isValidE164(phoneE164)
+          && request.resource.data.phoneE164 == phoneE164
+          && (!('label' in request.resource.data)
+              || isValidString(request.resource.data.label, 0, 100))
+          && request.resource.data.addedAt is timestamp;
+
+        allow delete: if isOwner(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/contact_dispatch_log/{phoneE164}
+      // Cloud-mirrored cooldown ledger (keeps Android/iOS/VoIP in sync)
+      // Written by client after local send OR by Firebase Cloud Functions (Admin)
+      // -----------------------------------------------------------------------
+      match /contact_dispatch_log/{phoneE164} {
+        allow read: if isOwner(userId);
+
+        allow create, update: if isOwner(userId)
+          && isValidE164(phoneE164)
+          && request.resource.data.phoneE164 == phoneE164
+          && request.resource.data.lastSentAtMs is int
+          && request.resource.data.lastSentAtMs > 0
+          && request.resource.data.totalSentCount is int
+          && request.resource.data.totalSentCount >= 1
+          && request.resource.data.lastChannelsSent is list
+          && request.resource.data.lastChannelsSent.size() <= 4;
+
+        allow delete: if isOwner(userId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /users/{userId}/dispatch_history/{eventId}
+      // Append-only audit log of sent and skipped call events
+      // -----------------------------------------------------------------------
+      match /dispatch_history/{eventId} {
+        allow read: if isOwner(userId);
+
+        allow create: if isOwner(userId)
+          && isValidString(request.resource.data.phoneE164, 3, 24)
+          && request.resource.data.callDirection in ['incoming', 'outgoing', 'missed']
+          && request.resource.data.status in [
+            'SENT',
+            'PARTIAL_SENT',
+            'SKIPPED_MASTER_OFF',
+            'SKIPPED_TRIGGER_DISABLED',
+            'SKIPPED_INVALID_NUMBER',
+            'SKIPPED_BLOCKED',
+            'SKIPPED_SAVED_CONTACT',
+            'SKIPPED_ALREADY_SENT',
+            'SKIPPED_COOLDOWN',
+            'SKIPPED_DAILY_LIMIT',
+            'SKIPPED_DEBOUNCE',
+            'FAILED'
+          ]
+          && request.resource.data.occurredAtMs is int;
+
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

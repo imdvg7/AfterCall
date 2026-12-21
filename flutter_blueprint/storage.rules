@@ -1,0 +1,28 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isCompressedCardImage() {
+      return request.resource.size > 0
+        && request.resource.size <= 512000 // Strictly <= 500 KB
+        && request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp'];
+    }
+
+    // Strictly isolate uploaded Contact Card Images per authenticated user
+    match /users/{userId}/card_images/{fileName} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isCompressedCardImage();
+      allow delete: if isOwner(userId);
+    }
+
+    // Deny all other storage paths by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

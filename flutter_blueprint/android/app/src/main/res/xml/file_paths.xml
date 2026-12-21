@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Allows WhatsApp / WhatsApp Business to read compressed card images (<= 500 KB) -->
+    <files-path
+        name="card_images"
+        path="aftercall_assets/" />
+    <cache-path
+        name="shared_cache"
+        path="aftercall_share/" />
+</paths>
