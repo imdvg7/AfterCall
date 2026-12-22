@@ -44,12 +44,19 @@ class NativeCallChannel {
 
   /// Lists active SIM slots so Settings can independently assign SMS & WhatsApp lines.
   Future<List<DeviceSimInfo>> getActiveSims() async {
-    final raw = await _channel.invokeMethod<List<Object?>>('getActiveSims');
-    if (raw == null) return const [];
-    return raw
-        .whereType<Map<Object?, Object?>>()
-        .map(DeviceSimInfo.fromMap)
-        .toList(growable: false);
+    try {
+      final raw = await _channel.invokeMethod<List<Object?>>('getActiveSims');
+      if (raw == null) return const [];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(DeviceSimInfo.fromMap)
+          .where((sim) => sim.simSlot >= 0)
+          .toList(growable: false);
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
+    }
   }
 
   /// Mirrors Drift SQLite settings, active text/image asset paths, and blocklist
@@ -96,13 +103,22 @@ class NativeCallChannel {
 
   /// Drains background call-event audit rows recorded while Flutter was closed.
   Future<List<Map<String, Object?>>> consumePendingEvents() async {
-    final raw = await _channel.invokeMethod<String>('consumePendingEvents');
-    if (raw == null || raw.isEmpty) return const [];
-    final decoded = jsonDecode(raw) as List<Object?>;
-    return decoded
-        .whereType<Map<Object?, Object?>>()
-        .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
-        .toList(growable: false);
+    try {
+      final raw = await _channel.invokeMethod<String>('consumePendingEvents');
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List<Object?>) return const [];
+      return decoded
+          .whereType<Map<Object?, Object?>>()
+          .map((e) => e.map((k, v) => MapEntry(k.toString(), v)))
+          .toList(growable: false);
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
+    } on FormatException {
+      return const [];
+    }
   }
 
   /// Clears native cooldown mirrors when the user taps Reset History / Clear Data.

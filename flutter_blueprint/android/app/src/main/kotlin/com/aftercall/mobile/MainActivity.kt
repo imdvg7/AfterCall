@@ -126,7 +126,7 @@ class MainActivity : FlutterActivity() {
 
         val list = try {
             manager.activeSubscriptionInfoList.orEmpty()
-        } catch (_: SecurityException) {
+        } catch (_: Exception) {
             emptyList()
         }
 
@@ -139,29 +139,33 @@ class MainActivity : FlutterActivity() {
             true
         }
 
-        return list.map { info ->
-            val phoneNumber = if (hasPhoneNumbers) {
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        manager.getPhoneNumber(info.subscriptionId).takeIf { it.isNotBlank() }
-                    } else {
-                        @Suppress("DEPRECATION")
-                        info.number?.takeIf { it.isNotBlank() }
+        return list
+            .filter { it.simSlotIndex >= 0 }
+            .distinctBy { it.simSlotIndex }
+            .map { info ->
+                val phoneNumber = if (hasPhoneNumbers) {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            manager.getPhoneNumber(info.subscriptionId).takeIf { it.isNotBlank() }
+                        } else {
+                            @Suppress("DEPRECATION")
+                            info.number?.takeIf { it.isNotBlank() }
+                        }
+                    } catch (_: Exception) {
+                        null
                     }
-                } catch (_: SecurityException) {
+                } else {
                     null
                 }
-            } else {
-                null
-            }
 
-            mapOf(
-                "simSlot" to info.simSlotIndex,
-                "subscriptionId" to info.subscriptionId,
-                "carrierName" to (info.carrierName?.toString() ?: "SIM ${info.simSlotIndex + 1}"),
-                "displayName" to (info.displayName?.toString() ?: "SIM ${info.simSlotIndex + 1}"),
-                "phoneNumber" to phoneNumber,
-            )
-        }.sortedBy { it["simSlot"] as Int }
+                mapOf(
+                    "simSlot" to info.simSlotIndex,
+                    "subscriptionId" to info.subscriptionId,
+                    "carrierName" to (info.carrierName?.toString() ?: "SIM ${info.simSlotIndex + 1}"),
+                    "displayName" to (info.displayName?.toString() ?: "SIM ${info.simSlotIndex + 1}"),
+                    "phoneNumber" to phoneNumber,
+                )
+            }
+            .sortedBy { it["simSlot"] as Int }
     }
 }

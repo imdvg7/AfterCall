@@ -74,13 +74,27 @@ class SettingsScreen extends ConsumerWidget {
             return const Center(child: CircularProgressIndicator(strokeWidth: 2));
           }
 
-          final detectedSims = simsAsync.valueOrNull ?? const <DeviceSimInfo>[];
+          final rawSims = simsAsync.valueOrNull ?? const <DeviceSimInfo>[];
+          final seenSlots = <int>{};
+          final detectedSims = <DeviceSimInfo>[];
+          for (final sim in rawSims) {
+            if (sim.simSlot >= 0 && seenSlots.add(sim.simSlot)) {
+              detectedSims.add(sim);
+            }
+          }
           final validSlots = <int>{
             -1,
-            if (detectedSims.isEmpty) ...<int>[0, 1] else ...detectedSims.map((DeviceSimInfo s) => s.simSlot),
+            if (detectedSims.isEmpty) ...<int>[0, 1] else ...seenSlots,
           };
           final safeSmsSlot = validSlots.contains(settings.smsSimSlot) ? settings.smsSimSlot : -1;
           final safeWaSlot = validSlots.contains(settings.whatsappSimSlot) ? settings.whatsappSimSlot : -1;
+          const supportedIsos = <String>{'IN', 'US', 'GB', 'AE', 'SG', 'AU'};
+          final safeCountryIso = supportedIsos.contains(settings.defaultCountryIso)
+              ? settings.defaultCountryIso
+              : 'IN';
+          final safeWaPackage = settings.whatsappLocalPackage == 'com.whatsapp.w4b'
+              ? 'com.whatsapp.w4b'
+              : 'com.whatsapp';
 
           final simDropdownItems = <DropdownMenuItem<int>>[
             const DropdownMenuItem<int>(
@@ -137,7 +151,7 @@ class SettingsScreen extends ConsumerWidget {
                         min: 0,
                         max: 365,
                         divisions: 365,
-                        value: settings.repeatGapDays.toDouble(),
+                        value: settings.repeatGapDays.toDouble().clamp(0, 365),
                         onChanged: settings.sendOnceEver
                             ? null
                             : (double val) => _save(
@@ -310,7 +324,7 @@ class SettingsScreen extends ConsumerWidget {
                               label: Text('WA Business'),
                             ),
                           ],
-                          selected: <String>{settings.whatsappLocalPackage},
+                          selected: <String>{safeWaPackage},
                           onSelectionChanged: (Set<String> selection) {
                             _save(
                               ref,
@@ -322,7 +336,7 @@ class SettingsScreen extends ConsumerWidget {
                       ],
                       const Divider(height: 24),
                       DropdownButtonFormField<String>(
-                        value: settings.defaultCountryIso,
+                        value: safeCountryIso,
                         decoration: const InputDecoration(
                           labelText: 'Default Country Code (E.164)',
                         ),

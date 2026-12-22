@@ -20,7 +20,11 @@ LazyDatabase openAppConnection() {
     return NativeDatabase.createInBackground(
       file,
       setup: (rawDb) {
-        rawDb.execute('PRAGMA journal_mode = WAL;');
+        try {
+          rawDb.execute('PRAGMA journal_mode = WAL;');
+        } catch (_) {
+          // Some OEM Android filesystems reject WAL; fall back to default journal mode.
+        }
         rawDb.execute('PRAGMA foreign_keys = ON;');
         rawDb.execute('PRAGMA synchronous = NORMAL;');
       },

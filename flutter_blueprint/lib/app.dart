@@ -48,11 +48,15 @@ class _AfterCallAppState extends ConsumerState<AfterCallApp>
   }
 
   Future<void> _syncPendingBackgroundEvents() async {
-    final imported = await ref
-        .read(offlineSyncServiceProvider)
-        .pullPendingEventsFromNative();
-    if (imported > 0) {
-      ref.invalidate(dailySmsCountProvider);
+    try {
+      final imported = await ref
+          .read(offlineSyncServiceProvider)
+          .pullPendingEventsFromNative();
+      if (imported > 0) {
+        ref.invalidate(dailySmsCountProvider);
+      }
+    } catch (err) {
+      debugPrint('AfterCall resume sync skipped: $err');
     }
   }
 

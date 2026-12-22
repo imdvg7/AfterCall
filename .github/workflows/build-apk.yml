@@ -73,6 +73,12 @@ jobs:
       - name: Configure Gradle (minSdk 26, compileSdk/targetSdk 35, WorkManager, namespace)
         shell: bash
         run: |
+          cat > app_build/android/app/proguard-rules.pro <<'PROGUARD'
+          -keep class com.aftercall.mobile.** { *; }
+          -keep class androidx.work.** { *; }
+          -keep class androidx.core.content.FileProvider { *; }
+          PROGUARD
+
           python3 - <<'PY'
           import os, re
 
@@ -82,24 +88,23 @@ jobs:
           if os.path.exists(gradle_kts):
               path = gradle_kts
               text = open(path, encoding="utf-8").read()
-              text = re.sub(r'namespace\s*=\s*"[^"]+"', 'namespace = "com.aftercall.mobile"', text)
-              text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.aftercall.mobile"', text)
-              text = re.sub(r'compileSdk\s*=\s*[^\n]+', 'compileSdk = 35', text)
-              text = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 26', text)
-              text = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 35', text)
+              text = re.sub(r'\bnamespace\s*=\s*"[^"]+"', 'namespace = "com.aftercall.mobile"', text)
+              text = re.sub(r'\bapplicationId\s*=\s*"[^"]+"', 'applicationId = "com.aftercall.mobile"', text)
+              text = re.sub(r'\bcompileSdk\s*=\s*[^\n]+', 'compileSdk = 35', text)
+              text = re.sub(r'\bminSdk\s*=\s*[^\n]+', 'minSdk = 26', text)
+              text = re.sub(r'\btargetSdk\s*=\s*[^\n]+', 'targetSdk = 35', text)
               if "androidx.work:work-runtime-ktx" not in text:
                   dep_lines = '    implementation("androidx.work:work-runtime-ktx:2.9.1")\n    implementation("androidx.core:core-ktx:1.13.1")'
                   if re.search(r'\bdependencies\s*\{', text):
                       text = re.sub(r'\bdependencies\s*\{', 'dependencies {\n' + dep_lines, text, count=1)
                   else:
                       text += '\ndependencies {\n' + dep_lines + '\n}\n'
-              open(path, "w", encoding="utf-8").write(text)
-              print(f"Patched {path}")
           elif os.path.exists(gradle_groovy):
               path = gradle_groovy
               text = open(path, encoding="utf-8").read()
-              text = re.sub(r'\bnamespace\s+["\'][^"\']+["\']', 'namespace "com.aftercall.mobile"', text)
-              text = re.sub(r'\bapplicationId\s+["\'][^"\']+["\']', 'applicationId "com.aftercall.mobile"', text)
+              # Flutter 3.24-3.27 Groovy templates use `namespace = "..."` AND `applicationId = "..."`
+              text = re.sub(r'\bnamespace(?:\s*=\s*|\s+)["\'][^"\']+["\']', 'namespace = "com.aftercall.mobile"', text)
+              text = re.sub(r'\bapplicationId(?:\s*=\s*|\s+)["\'][^"\']+["\']', 'applicationId = "com.aftercall.mobile"', text)
               text = re.sub(r'\bcompileSdk(?:\s*=\s*|\s+)[^\n]+', 'compileSdk = 35', text)
               text = re.sub(r'\bminSdk(?:\s*=\s*|\s+)[^\n]+', 'minSdk = 26', text)
               text = re.sub(r'\btargetSdk(?:\s*=\s*|\s+)[^\n]+', 'targetSdk = 35', text)
@@ -112,10 +117,19 @@ jobs:
                       text = re.sub(r'\bdependencies\s*\{', 'dependencies {\n' + dep_lines, text, count=1)
                   else:
                       text += '\ndependencies {\n' + dep_lines + '\n}\n'
-              open(path, "w", encoding="utf-8").write(text)
-              print(f"Patched {path}")
           else:
               raise FileNotFoundError("Could not find android/app/build.gradle(.kts)")
+
+          assert 'namespace = "com.aftercall.mobile"' in text, f"namespace patch failed in {path}"
+          assert 'applicationId = "com.aftercall.mobile"' in text, f"applicationId patch failed in {path}"
+          assert "aftercall_mobile" not in re.findall(r'(?:namespace|applicationId)[^\n]+', text), (
+              f"Stale aftercall_mobile left in {path}"
+          )
+          open(path, "w", encoding="utf-8").write(text)
+          print(f"Verified & patched {path}:")
+          for line in text.splitlines():
+              if any(k in line for k in ("namespace", "applicationId", "compileSdk", "minSdk", "targetSdk")):
+                  print("  " + line.strip())
           PY
 
       - name: Install Flutter dependencies

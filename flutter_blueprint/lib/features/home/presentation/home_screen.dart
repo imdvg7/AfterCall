@@ -28,9 +28,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Future<void> _checkPermissions() async {
     if (!Platform.isAndroid) return;
-    final ok = await ref.read(permissionServiceProvider).hasCorePermissions();
-    if (mounted) {
-      setState(() => _hasPermissions = ok);
+    try {
+      final ok = await ref.read(permissionServiceProvider).hasCorePermissions();
+      if (mounted) {
+        setState(() => _hasPermissions = ok);
+      }
+    } catch (err) {
+      debugPrint('AfterCall permission check skipped: $err');
     }
   }
 

@@ -22,7 +22,15 @@ if [[ ! -d "$BLUEPRINT_DIR" ]]; then
   exit 1
 fi
 
-echo "==> [1/7] Checking basic CLI tools (no desktop GTK/clang needed for APK)..."
+echo "==> [1/7] Checking free disk space & basic CLI tools..."
+FREE_KB="$(df -Pk "$HOME" | awk 'NR==2 {print $4}')"
+FREE_GB="$(( FREE_KB / 1024 / 1024 ))"
+echo "Free disk space on \$HOME: ~${FREE_GB} GB"
+if (( FREE_GB < 6 )); then
+  echo "ERROR: Need at least 6 GB free on \$HOME to build locally (found ~${FREE_GB} GB)."
+  exit 1
+fi
+
 MISSING_PKGS=()
 for cmd in curl unzip xz tar git python3; do
   command -v "$cmd" >/dev/null 2>&1 || MISSING_PKGS+=("$cmd")
@@ -74,6 +82,7 @@ fi
 echo "==> [4/7] Checking Android SDK (API 35 + Build-Tools 35.0.0)..."
 export ANDROID_HOME="$SDK_ROOT"
 export ANDROID_SDK_ROOT="$SDK_ROOT"
+export GRADLE_OPTS="-Dorg.gradle.daemon=false -Xmx2g"
 CMDLINE_BIN="$SDK_ROOT/cmdline-tools/latest/bin"
 if [[ ! -x "$CMDLINE_BIN/sdkmanager" ]]; then
   mkdir -p "$SDK_ROOT/cmdline-tools"
@@ -120,6 +129,12 @@ mkdir -p "$BUILD_DIR/android/app/src/main/kotlin/com/aftercall/mobile"
 cp -r "$BLUEPRINT_DIR/android/app/src/main/kotlin/com/aftercall/mobile/." \
   "$BUILD_DIR/android/app/src/main/kotlin/com/aftercall/mobile/"
 
+cat > "$BUILD_DIR/android/app/proguard-rules.pro" <<'PROGUARD'
+-keep class com.aftercall.mobile.** { *; }
+-keep class androidx.work.** { *; }
+-keep class androidx.core.content.FileProvider { *; }
+PROGUARD
+
 python3 - "$BUILD_DIR" "$SDK_ROOT" <<'PY'
 import os, re, sys
 
@@ -137,24 +152,23 @@ gradle_groovy = os.path.join(build_dir, "android/app/build.gradle")
 if os.path.exists(gradle_kts):
     path = gradle_kts
     text = open(path, encoding="utf-8").read()
-    text = re.sub(r'namespace\s*=\s*"[^"]+"', 'namespace = "com.aftercall.mobile"', text)
-    text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.aftercall.mobile"', text)
-    text = re.sub(r'compileSdk\s*=\s*[^\n]+', 'compileSdk = 35', text)
-    text = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 26', text)
-    text = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 35', text)
+    text = re.sub(r'\bnamespace\s*=\s*"[^"]+"', 'namespace = "com.aftercall.mobile"', text)
+    text = re.sub(r'\bapplicationId\s*=\s*"[^"]+"', 'applicationId = "com.aftercall.mobile"', text)
+    text = re.sub(r'\bcompileSdk\s*=\s*[^\n]+', 'compileSdk = 35', text)
+    text = re.sub(r'\bminSdk\s*=\s*[^\n]+', 'minSdk = 26', text)
+    text = re.sub(r'\btargetSdk\s*=\s*[^\n]+', 'targetSdk = 35', text)
     if "androidx.work:work-runtime-ktx" not in text:
         dep_lines = '    implementation("androidx.work:work-runtime-ktx:2.9.1")\n    implementation("androidx.core:core-ktx:1.13.1")'
         if re.search(r'\bdependencies\s*\{', text):
             text = re.sub(r'\bdependencies\s*\{', 'dependencies {\n' + dep_lines, text, count=1)
         else:
             text += '\ndependencies {\n' + dep_lines + '\n}\n'
-    open(path, "w", encoding="utf-8").write(text)
-    print(f"Patched {path}")
 elif os.path.exists(gradle_groovy):
     path = gradle_groovy
     text = open(path, encoding="utf-8").read()
-    text = re.sub(r'\bnamespace\s+["\'][^"\']+["\']', 'namespace "com.aftercall.mobile"', text)
-    text = re.sub(r'\bapplicationId\s+["\'][^"\']+["\']', 'applicationId "com.aftercall.mobile"', text)
+    # Flutter 3.24-3.27 Groovy templates use `namespace = "..."` AND `applicationId = "..."`
+    text = re.sub(r'\bnamespace(?:\s*=\s*|\s+)["\'][^"\']+["\']', 'namespace = "com.aftercall.mobile"', text)
+    text = re.sub(r'\bapplicationId(?:\s*=\s*|\s+)["\'][^"\']+["\']', 'applicationId = "com.aftercall.mobile"', text)
     text = re.sub(r'\bcompileSdk(?:\s*=\s*|\s+)[^\n]+', 'compileSdk = 35', text)
     text = re.sub(r'\bminSdk(?:\s*=\s*|\s+)[^\n]+', 'minSdk = 26', text)
     text = re.sub(r'\btargetSdk(?:\s*=\s*|\s+)[^\n]+', 'targetSdk = 35', text)
@@ -167,10 +181,20 @@ elif os.path.exists(gradle_groovy):
             text = re.sub(r'\bdependencies\s*\{', 'dependencies {\n' + dep_lines, text, count=1)
         else:
             text += '\ndependencies {\n' + dep_lines + '\n}\n'
-    open(path, "w", encoding="utf-8").write(text)
-    print(f"Patched {path}")
 else:
     raise FileNotFoundError("Could not locate android/app/build.gradle(.kts)")
+
+# Hard assertions so a stale package mismatch can NEVER produce a crash-on-open APK
+assert 'namespace = "com.aftercall.mobile"' in text, f"namespace patch failed in {path}"
+assert 'applicationId = "com.aftercall.mobile"' in text, f"applicationId patch failed in {path}"
+assert "aftercall_mobile" not in re.findall(r'(?:namespace|applicationId)[^\n]+', text), (
+    f"Stale aftercall_mobile left in {path}"
+)
+open(path, "w", encoding="utf-8").write(text)
+print(f"Verified & patched {path}:")
+for line in text.splitlines():
+    if any(k in line for k in ("namespace", "applicationId", "compileSdk", "minSdk", "targetSdk")):
+        print("  " + line.strip())
 PY
 
 echo "==> [6/7] Running pub get, Drift codegen, tests & release APK build..."
@@ -178,7 +202,13 @@ cd "$BUILD_DIR"
 "$FLUTTER_BIN" pub get
 dart run build_runner build --delete-conflicting-outputs
 "$FLUTTER_BIN" test --reporter expanded
-"$FLUTTER_BIN" build apk --release --no-tree-shake-icons
+
+if [[ "${ALL_ABIS:-0}" == "1" ]]; then
+  "$FLUTTER_BIN" build apk --release --no-tree-shake-icons
+else
+  # arm64-v8a fits almost all phones (2017+) and cuts disk/time nearly in half on 11 GB free
+  "$FLUTTER_BIN" build apk --release --target-platform android-arm64 --no-tree-shake-icons
+fi
 
 echo "==> [7/7] Done!"
 mkdir -p "$OUT_DIR"
@@ -187,3 +217,4 @@ ls -lh "$OUT_DIR/AfterCall-offline.apk"
 echo ""
 echo "APK ready at: $OUT_DIR/AfterCall-offline.apk"
 echo "Install via USB: adb install -r \"$OUT_DIR/AfterCall-offline.apk\""
+echo "If space gets tight later, run: rm -rf \"$BUILD_DIR\" ~/.gradle/caches"
