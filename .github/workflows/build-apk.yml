@@ -11,7 +11,7 @@ on:
       - ".github/workflows/build-apk.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-apk-${{ github.ref }}
@@ -52,18 +52,15 @@ jobs:
             --platforms android \
             app_build
 
-          # Remove scaffold sample code so only our exact blueprint files exist.
           rm -rf app_build/lib app_build/test
           rm -rf app_build/android/app/src/main/kotlin/com/aftercall/aftercall_mobile
           rm -rf app_build/android/app/src/main/java/com/aftercall/aftercall_mobile
 
-          # Copy project files (100% offline — no Firebase / no server files needed).
           cp flutter_blueprint/pubspec.yaml app_build/pubspec.yaml
           cp flutter_blueprint/analysis_options.yaml app_build/analysis_options.yaml
           cp -r flutter_blueprint/lib app_build/lib
           cp -r flutter_blueprint/test app_build/test
 
-          # Overlay Android manifest, FileProvider XML, and Kotlin native bridge.
           cp flutter_blueprint/android/app/src/main/AndroidManifest.xml \
             app_build/android/app/src/main/AndroidManifest.xml
           mkdir -p app_build/android/app/src/main/res/xml
@@ -84,41 +81,23 @@ jobs:
 
           if os.path.exists(gradle_kts):
               path = gradle_kts
-              with open(path, "r", encoding="utf-8") as f:
-                  text = f.read()
-
+              text = open(path, encoding="utf-8").read()
               text = re.sub(r'namespace\s*=\s*"[^"]+"', 'namespace = "com.aftercall.mobile"', text)
               text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.aftercall.mobile"', text)
               text = re.sub(r'compileSdk\s*=\s*[^\n]+', 'compileSdk = 35', text)
               text = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 26', text)
               text = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 35', text)
-
-              deps_block = (
-                  '\ndependencies {\n'
-                  '    implementation("androidx.work:work-runtime-ktx:2.9.1")\n'
-                  '    implementation("androidx.core:core-ktx:1.13.1")\n'
-                  '}\n'
-              )
               if "androidx.work:work-runtime-ktx" not in text:
+                  dep_lines = '    implementation("androidx.work:work-runtime-ktx:2.9.1")\n    implementation("androidx.core:core-ktx:1.13.1")'
                   if re.search(r'\bdependencies\s*\{', text):
-                      text = re.sub(
-                          r'\bdependencies\s*\{',
-                          'dependencies {\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n    implementation("androidx.core:core-ktx:1.13.1")',
-                          text,
-                          count=1,
-                      )
+                      text = re.sub(r'\bdependencies\s*\{', 'dependencies {\n' + dep_lines, text, count=1)
                   else:
-                      text += deps_block
-
-              with open(path, "w", encoding="utf-8") as f:
-                  f.write(text)
-              print(f"Patched Kotlin DSL Gradle file: {path}")
-
+                      text += '\ndependencies {\n' + dep_lines + '\n}\n'
+              open(path, "w", encoding="utf-8").write(text)
+              print(f"Patched {path}")
           elif os.path.exists(gradle_groovy):
               path = gradle_groovy
-              with open(path, "r", encoding="utf-8") as f:
-                  text = f.read()
-
+              text = open(path, encoding="utf-8").read()
               text = re.sub(r'\bnamespace\s+["\'][^"\']+["\']', 'namespace "com.aftercall.mobile"', text)
               text = re.sub(r'\bapplicationId\s+["\'][^"\']+["\']', 'applicationId "com.aftercall.mobile"', text)
               text = re.sub(r'\bcompileSdk(?:\s*=\s*|\s+)[^\n]+', 'compileSdk = 35', text)
@@ -127,27 +106,14 @@ jobs:
               text = re.sub(r'\bcompileSdkVersion\s+[^\n]+', 'compileSdkVersion 35', text)
               text = re.sub(r'\bminSdkVersion\s+[^\n]+', 'minSdkVersion 26', text)
               text = re.sub(r'\btargetSdkVersion\s+[^\n]+', 'targetSdkVersion 35', text)
-
-              deps_block = (
-                  "\ndependencies {\n"
-                  "    implementation 'androidx.work:work-runtime-ktx:2.9.1'\n"
-                  "    implementation 'androidx.core:core-ktx:1.13.1'\n"
-                  "}\n"
-              )
               if "androidx.work:work-runtime-ktx" not in text:
+                  dep_lines = "    implementation 'androidx.work:work-runtime-ktx:2.9.1'\n    implementation 'androidx.core:core-ktx:1.13.1'"
                   if re.search(r'\bdependencies\s*\{', text):
-                      text = re.sub(
-                          r'\bdependencies\s*\{',
-                          "dependencies {\n    implementation 'androidx.work:work-runtime-ktx:2.9.1'\n    implementation 'androidx.core:core-ktx:1.13.1'",
-                          text,
-                          count=1,
-                      )
+                      text = re.sub(r'\bdependencies\s*\{', 'dependencies {\n' + dep_lines, text, count=1)
                   else:
-                      text += deps_block
-
-              with open(path, "w", encoding="utf-8") as f:
-                  f.write(text)
-              print(f"Patched Groovy Gradle file: {path}")
+                      text += '\ndependencies {\n' + dep_lines + '\n}\n'
+              open(path, "w", encoding="utf-8").write(text)
+              print(f"Patched {path}")
           else:
               raise FileNotFoundError("Could not find android/app/build.gradle(.kts)")
           PY
@@ -172,18 +138,51 @@ jobs:
         working-directory: app_build
         run: flutter build apk --release --no-tree-shake-icons
 
-      - name: Rename APK with commit short SHA
+      - name: Verify APK integrity & signature
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p artifacts
-          cp app_build/build/app/outputs/flutter-apk/app-release.apk \
-            "artifacts/AfterCall-offline-${GITHUB_SHA::7}.apk"
-          ls -lh artifacts/
+          cp app_build/build/app/outputs/flutter-apk/app-release.apk artifacts/AfterCall-offline.apk
+          ls -lh artifacts/AfterCall-offline.apk
 
-      - name: Upload APK artifact
+          # Verify APK archive integrity
+          unzip -t artifacts/AfterCall-offline.apk >/dev/null
+          echo "APK archive integrity: OK"
+
+          # Verify APK signature with apksigner if available in Android SDK
+          SDK_SEARCH="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_SEARCH" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -n "$APKSIGNER" ]]; then
+            "$APKSIGNER" verify --verbose artifacts/AfterCall-offline.apk | head -n 20
+            echo "APK signature verification: OK"
+          fi
+
+      - name: Publish direct APK download to GitHub Release (NO .zip)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="aftercall-android-latest"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" artifacts/AfterCall-offline.apk \
+            --target "${{ github.sha }}" \
+            --title "AfterCall Offline Android APK (Latest)" \
+            --notes "Direct .apk download (NOT a .zip). Commit: ${GITHUB_SHA::7}. Download AfterCall-offline.apk directly on your Android phone and tap to install." \
+            --latest
+
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/AfterCall-offline.apk"
+          {
+            echo "### Direct Android APK Download (No .zip!)"
+            echo "- [Download AfterCall-offline.apk](${DIRECT_URL})"
+            echo "- Tap the downloaded \`.apk\` file on your Android phone to install."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact (backup)
         uses: actions/upload-artifact@v4
         with:
           name: aftercall-release-apk
-          path: artifacts/*.apk
+          path: artifacts/AfterCall-offline.apk
           retention-days: 30
           if-no-files-found: error
