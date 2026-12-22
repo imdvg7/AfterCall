@@ -37,6 +37,8 @@ import settingsScreenRaw from '../../flutter_blueprint/lib/features/settings/pre
 import contactsScreenRaw from '../../flutter_blueprint/lib/features/contacts/presentation/contacts_screen.dart?raw';
 import githubWorkflowRaw from '../../.github/workflows/build-apk.yml?raw';
 import githubIosWorkflowRaw from '../../.github/workflows/build_ios.yml?raw';
+import apkBuildRaw from '../../ApkBuild?raw';
+import iosBuildRaw from '../../iOSBuild?raw';
 
 export interface BlueprintFile {
   id: string;
@@ -574,6 +576,32 @@ export const PHASE1_FILES: BlueprintFile[] = [
       'Ready to sign/sideload via AltStore, Sideloadly, or Xcode',
     ],
     content: githubIosWorkflowRaw,
+  },
+  {
+    id: 'local-apk-build',
+    path: 'ApkBuild',
+    folder: 'Local Build Scripts',
+    name: 'ApkBuild',
+    language: 'markdown',
+    summary: 'Executable Fedora 44 x86_64 bash script that installs Java 17, Flutter 3.27.4, and Android SDK 35 if missing, patches Gradle, runs tests, and outputs artifacts/AfterCall-offline.apk.',
+    highlights: [
+      'Tailored for Fedora Linux 44 (dnf + x86_64)',
+      'Runs build_runner, flutter test, and release APK build',
+    ],
+    content: apkBuildRaw,
+  },
+  {
+    id: 'local-ios-build',
+    path: 'iOSBuild',
+    folder: 'Local Build Scripts',
+    name: 'iOSBuild',
+    language: 'markdown',
+    summary: 'Executable iOS build script for macOS + Xcode producing artifacts/AfterCall-offline-unsigned.ipa (and explains clearly why Linux cannot compile iOS binaries natively).',
+    highlights: [
+      'Configures iOS 16.0 & Info.plist privacy strings automatically',
+      'Type-checks CallObserverBridge.swift before building',
+    ],
+    content: iosBuildRaw,
   },
 ];
 

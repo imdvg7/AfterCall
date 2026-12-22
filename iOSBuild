@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# iOSBuild — AfterCall iOS Unsigned IPA Builder
+# NOTE: Apple prohibits compiling iOS binaries on Linux/Fedora.
+#       - On macOS with Xcode: builds artifacts/AfterCall-offline-unsigned.ipa
+#       - On Fedora Linux: directs you to the GitHub Actions macOS workflow.
+# Usage: chmod +x iOSBuild && ./iOSBuild
+# ==============================================================================
+set -euo pipefail
+
+OS_NAME="$(uname -s)"
+if [[ "$OS_NAME" != "Darwin" ]]; then
+  echo "ERROR: Cannot compile iOS .ipa binaries on $OS_NAME (Apple requires macOS + Xcode)."
+  echo ""
+  echo "Run the included GitHub Actions macOS workflow instead:"
+  echo "  1. Open your GitHub repo -> Actions -> build_ios -> Run workflow"
+  echo "  2. Download the artifact: aftercall-ios-unsigned-ipa"
+  echo "  3. Extract the .zip and sideload the .ipa with AltStore, Sideloadly, or Xcode."
+  echo ""
+  echo "Or copy this repo to a Mac and run ./iOSBuild there."
+  exit 1
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BLUEPRINT_DIR="$REPO_ROOT/flutter_blueprint"
+BUILD_DIR="$REPO_ROOT/app_build_ios"
+OUT_DIR="$REPO_ROOT/artifacts"
+
+if [[ ! -d "$BLUEPRINT_DIR" ]]; then
+  echo "ERROR: flutter_blueprint/ not found in $REPO_ROOT"
+  exit 1
+fi
+
+echo "==> [1/5] Checking Xcode & Flutter..."
+xcodebuild -version
+command -v flutter >/dev/null 2>&1 || { echo "ERROR: Install Flutter first (https://docs.flutter.dev/get-started/install/macos)"; exit 1; }
+flutter --version
+
+echo "==> [2/5] Creating iOS Flutter project & copying blueprint files..."
+rm -rf "$BUILD_DIR"
+flutter create \
+  --org com.aftercall \
+  --project-name aftercall_mobile \
+  --platforms ios \
+  "$BUILD_DIR"
+
+rm -rf "$BUILD_DIR/lib" "$BUILD_DIR/test"
+cp "$BLUEPRINT_DIR/pubspec.yaml" "$BUILD_DIR/pubspec.yaml"
+cp "$BLUEPRINT_DIR/analysis_options.yaml" "$BUILD_DIR/analysis_options.yaml"
+cp -r "$BLUEPRINT_DIR/lib" "$BUILD_DIR/lib"
+cp -r "$BLUEPRINT_DIR/test" "$BUILD_DIR/test"
+cp "$BLUEPRINT_DIR/ios/Runner/CallObserverBridge.swift" \
+  "$BUILD_DIR/ios/Runner/CallObserverBridge.swift"
+
+echo "==> [3/5] Configuring iOS 16.0 target & privacy strings..."
+python3 - "$BUILD_DIR" <<'PY'
+import os, plistlib, re, sys
+
+build_dir = sys.argv[1]
+info_path = os.path.join(build_dir, "ios/Runner/Info.plist")
+with open(info_path, "rb") as f:
+    plist = plistlib.load(f)
+
+plist["CFBundleDisplayName"] = "AfterCall"
+plist["NSPhotoLibraryUsageDescription"] = "AfterCall selects your business contact card image and compresses it locally under 500 KB."
+plist["NSContactsUsageDescription"] = "AfterCall reads contacts only when you import a number into your local blocklist."
+plist["NSUserNotificationsUsageDescription"] = "AfterCall sends a local one-tap follow-up alert when a phone call ends."
+with open(info_path, "wb") as f:
+    plistlib.dump(plist, f)
+
+pbx_path = os.path.join(build_dir, "ios/Runner.xcodeproj/project.pbxproj")
+pbx = open(pbx_path, encoding="utf-8").read()
+pbx = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;", "IPHONEOS_DEPLOYMENT_TARGET = 16.0;", pbx)
+pbx = pbx.replace("com.aftercall.aftercallMobile", "com.aftercall.mobile")
+pbx = pbx.replace("com.aftercall.aftercall_mobile", "com.aftercall.mobile")
+open(pbx_path, "w", encoding="utf-8").write(pbx)
+
+podfile_path = os.path.join(build_dir, "ios/Podfile")
+if os.path.exists(podfile_path):
+    pod = open(podfile_path, encoding="utf-8").read()
+    pod = re.sub(r"#?\s*platform :ios,\s*'[^']+'", "platform :ios, '16.0'", pod)
+    open(podfile_path, "w", encoding="utf-8").write(pod)
+PY
+
+SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+xcrun swiftc -typecheck -sdk "$SDK_PATH" -target arm64-apple-ios16.0 \
+  "$BUILD_DIR/ios/Runner/CallObserverBridge.swift"
+
+echo "==> [4/5] Running pub get, Drift codegen, tests & unsigned iOS build..."
+cd "$BUILD_DIR"
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
+flutter test --reporter expanded
+flutter build ios --release --no-codesign --no-tree-shake-icons
+
+echo "==> [5/5] Packaging unsigned IPA..."
+rm -rf "$OUT_DIR/Payload"
+mkdir -p "$OUT_DIR/Payload"
+cp -r "$BUILD_DIR/build/ios/iphoneos/Runner.app" "$OUT_DIR/Payload/Runner.app"
+(cd "$OUT_DIR" && zip -qry "AfterCall-offline-unsigned.ipa" Payload)
+rm -rf "$OUT_DIR/Payload"
+ls -lh "$OUT_DIR/AfterCall-offline-unsigned.ipa"
+echo ""
+echo "IPA ready at: $OUT_DIR/AfterCall-offline-unsigned.ipa"
