@@ -1,0 +1,191 @@
+name: Build Offline Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "flutter_blueprint/**"
+      - ".github/workflows/build-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android-apk:
+    name: Build Release APK (100% Offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Flutter 3.27.4 (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.27.4"
+          cache: true
+
+      - name: Create Android Flutter scaffold & copy blueprint sources
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          rm -rf app_build
+          flutter create \
+            --org com.aftercall \
+            --project-name aftercall_mobile \
+            --platforms android \
+            app_build
+
+          # Remove scaffold sample code so only our exact blueprint files exist.
+          rm -rf app_build/lib app_build/test
+          rm -rf app_build/android/app/src/main/kotlin/com/aftercall/aftercall_mobile
+          rm -rf app_build/android/app/src/main/java/com/aftercall/aftercall_mobile
+
+          # Copy project files (no Firebase / no server files needed).
+          cp flutter_blueprint/pubspec.yaml app_build/pubspec.yaml
+          cp flutter_blueprint/analysis_options.yaml app_build/analysis_options.yaml
+          cp -r flutter_blueprint/lib app_build/lib
+          cp -r flutter_blueprint/test app_build/test
+
+          # Overlay Android manifest, FileProvider XML, and Kotlin native bridge.
+          cp flutter_blueprint/android/app/src/main/AndroidManifest.xml \
+            app_build/android/app/src/main/AndroidManifest.xml
+          mkdir -p app_build/android/app/src/main/res/xml
+          cp flutter_blueprint/android/app/src/main/res/xml/file_paths.xml \
+            app_build/android/app/src/main/res/xml/file_paths.xml
+          mkdir -p app_build/android/app/src/main/kotlin/com/aftercall/mobile
+          cp -r flutter_blueprint/android/app/src/main/kotlin/com/aftercall/mobile/. \
+            app_build/android/app/src/main/kotlin/com/aftercall/mobile/
+
+      - name: Configure Gradle (minSdk 26, compileSdk/targetSdk 35, WorkManager, namespace)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          gradle_kts = "app_build/android/app/build.gradle.kts"
+          gradle_groovy = "app_build/android/app/build.gradle"
+
+          if os.path.exists(gradle_kts):
+              path = gradle_kts
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+
+              # Match Kotlin package & AndroidManifest relative class names.
+              text = re.sub(r'namespace\s*=\s*"[^"]+"', 'namespace = "com.aftercall.mobile"', text)
+              text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.aftercall.mobile"', text)
+              text = re.sub(r'compileSdk\s*=\s*[^\n]+', 'compileSdk = 35', text)
+              text = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 26', text)
+              text = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 35', text)
+
+              deps_block = (
+                  '\ndependencies {\n'
+                  '    implementation("androidx.work:work-runtime-ktx:2.9.1")\n'
+                  '    implementation("androidx.core:core-ktx:1.13.1")\n'
+                  '}\n'
+              )
+              if "androidx.work:work-runtime-ktx" not in text:
+                  if re.search(r'\bdependencies\s*\{', text):
+                      text = re.sub(
+                          r'\bdependencies\s*\{',
+                          'dependencies {\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n    implementation("androidx.core:core-ktx:1.13.1")',
+                          text,
+                          count=1,
+                      )
+                  else:
+                      text += deps_block
+
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(text)
+              print(f"Patched Kotlin DSL Gradle file: {path}")
+
+          elif os.path.exists(gradle_groovy):
+              path = gradle_groovy
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+
+              text = re.sub(r'\bnamespace\s+["\'][^"\']+["\']', 'namespace "com.aftercall.mobile"', text)
+              text = re.sub(r'\bapplicationId\s+["\'][^"\']+["\']', 'applicationId "com.aftercall.mobile"', text)
+              text = re.sub(r'\bcompileSdk(?:\s*=\s*|\s+)[^\n]+', 'compileSdk = 35', text)
+              text = re.sub(r'\bminSdk(?:\s*=\s*|\s+)[^\n]+', 'minSdk = 26', text)
+              text = re.sub(r'\btargetSdk(?:\s*=\s*|\s+)[^\n]+', 'targetSdk = 35', text)
+              text = re.sub(r'\bcompileSdkVersion\s+[^\n]+', 'compileSdkVersion 35', text)
+              text = re.sub(r'\bminSdkVersion\s+[^\n]+', 'minSdkVersion 26', text)
+              text = re.sub(r'\btargetSdkVersion\s+[^\n]+', 'targetSdkVersion 35', text)
+
+              deps_block = (
+                  "\ndependencies {\n"
+                  "    implementation 'androidx.work:work-runtime-ktx:2.9.1'\n"
+                  "    implementation 'androidx.core:core-ktx:1.13.1'\n"
+                  "}\n"
+              )
+              if "androidx.work:work-runtime-ktx" not in text:
+                  if re.search(r'\bdependencies\s*\{', text):
+                      text = re.sub(
+                          r'\bdependencies\s*\{',
+                          "dependencies {\n    implementation 'androidx.work:work-runtime-ktx:2.9.1'\n    implementation 'androidx.core:core-ktx:1.13.1'",
+                          text,
+                          count=1,
+                      )
+                  else:
+                      text += deps_block
+
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(text)
+              print(f"Patched Groovy Gradle file: {path}")
+          else:
+              raise FileNotFoundError("Could not find android/app/build.gradle(.kts)")
+          PY
+
+      - name: Install Flutter dependencies
+        working-directory: app_build
+        run: flutter pub get
+
+      - name: Generate Drift SQLite code (build_runner)
+        working-directory: app_build
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyze Dart code
+        working-directory: app_build
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run unit tests (DispatchDecisionEngine & PhoneNormalizer)
+        working-directory: app_build
+        run: flutter test --reporter expanded
+
+      - name: Build offline release APK (arm64 + universal)
+        working-directory: app_build
+        run: flutter build apk --release --no-tree-shake-icons
+
+      - name: Rename APK with commit short SHA
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          cp app_build/build/app/outputs/flutter-apk/app-release.apk \
+            "artifacts/AfterCall-offline-${GITHUB_SHA::7}.apk"
+          ls -lh artifacts/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aftercall-release-apk
+          path: artifacts/*.apk
+          retention-days: 30
+          if-no-files-found: error

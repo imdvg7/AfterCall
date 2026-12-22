@@ -35,6 +35,7 @@ import homeScreenRaw from '../../flutter_blueprint/lib/features/home/presentatio
 import assetsScreenRaw from '../../flutter_blueprint/lib/features/assets/presentation/assets_screen.dart?raw';
 import settingsScreenRaw from '../../flutter_blueprint/lib/features/settings/presentation/settings_screen.dart?raw';
 import contactsScreenRaw from '../../flutter_blueprint/lib/features/contacts/presentation/contacts_screen.dart?raw';
+import githubWorkflowRaw from '../../.github/workflows/build-apk.yml?raw';
 
 export interface BlueprintFile {
   id: string;
@@ -544,6 +545,20 @@ export const PHASE1_FILES: BlueprintFile[] = [
       'Resets both Drift tables and Android native cooldown mirror',
     ],
     content: contactsScreenRaw,
+  },
+  {
+    id: 'github-actions-apk',
+    path: '.github/workflows/build-apk.yml',
+    folder: 'CI · GitHub Actions',
+    name: 'build-apk.yml',
+    language: 'yaml',
+    summary: 'Ready-to-run GitHub Actions workflow that creates the Android Flutter scaffold, injects WorkManager & minSdk 26/targetSdk 35, runs build_runner & unit tests, and uploads AfterCall-offline.apk.',
+    highlights: [
+      'Works from Fedora with zero local Android SDK install',
+      'Supports manual one-click Run workflow (workflow_dispatch)',
+      'Uploads downloadable APK artifact retained for 30 days',
+    ],
+    content: githubWorkflowRaw,
   },
 ];
 

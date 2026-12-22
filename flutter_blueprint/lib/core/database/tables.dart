@@ -25,7 +25,7 @@ class AutomationSettingsCache extends Table {
   /// -1 = system default SIM, 0 = SIM 1, 1 = SIM 2.
   IntColumn get smsSimSlot => integer()
       .withDefault(const Constant(-1))
-      .check(smsSimSlot.isBetweenValues(-1, 1))();
+      .check(const CustomExpression<bool>('sms_sim_slot BETWEEN -1 AND 1'))();
 
   /// Android SubscriptionManager subscriptionId for the selected SMS SIM.
   IntColumn get smsSimSubscriptionId => integer().nullable()();
@@ -37,7 +37,7 @@ class AutomationSettingsCache extends Table {
   /// -1 = system default line, 0 = SIM 1 / Business Line 1, 1 = SIM 2 / Business Line 2.
   IntColumn get whatsappSimSlot => integer()
       .withDefault(const Constant(-1))
-      .check(whatsappSimSlot.isBetweenValues(-1, 1))();
+      .check(const CustomExpression<bool>('whatsapp_sim_slot BETWEEN -1 AND 1'))();
 
   /// Optional display/sender WhatsApp number (E.164) mapped to this line.
   TextColumn get whatsappSenderNumber => text().nullable()();
@@ -52,13 +52,13 @@ class AutomationSettingsCache extends Table {
   // Anti-spam repeat message controls
   IntColumn get repeatGapDays => integer()
       .withDefault(const Constant(5))
-      .check(repeatGapDays.isBetweenValues(0, 365))();
+      .check(const CustomExpression<bool>('repeat_gap_days BETWEEN 0 AND 365'))();
   BoolColumn get sendOnceEver => boolean().withDefault(const Constant(false))();
 
   // Daily SMS safety cap
   IntColumn get dailySmsCap => integer()
       .withDefault(const Constant(100))
-      .check(dailySmsCap.isBetweenValues(1, 1000))();
+      .check(const CustomExpression<bool>('daily_sms_cap BETWEEN 1 AND 1000'))();
 
   // Contacts filtering
   BoolColumn get skipSavedContacts => boolean().withDefault(const Constant(false))();
