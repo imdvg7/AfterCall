@@ -21,18 +21,17 @@ jobs:
   build-android-apk:
     name: Build Release APK (100% Offline)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Java 17 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
 
       - name: Set up Flutter 3.27.4 (stable)
         uses: subosito/flutter-action@v2
@@ -58,7 +57,7 @@ jobs:
           rm -rf app_build/android/app/src/main/kotlin/com/aftercall/aftercall_mobile
           rm -rf app_build/android/app/src/main/java/com/aftercall/aftercall_mobile
 
-          # Copy project files (no Firebase / no server files needed).
+          # Copy project files (100% offline — no Firebase / no server files needed).
           cp flutter_blueprint/pubspec.yaml app_build/pubspec.yaml
           cp flutter_blueprint/analysis_options.yaml app_build/analysis_options.yaml
           cp -r flutter_blueprint/lib app_build/lib
@@ -88,7 +87,6 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   text = f.read()
 
-              # Match Kotlin package & AndroidManifest relative class names.
               text = re.sub(r'namespace\s*=\s*"[^"]+"', 'namespace = "com.aftercall.mobile"', text)
               text = re.sub(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "com.aftercall.mobile"', text)
               text = re.sub(r'compileSdk\s*=\s*[^\n]+', 'compileSdk = 35', text)
@@ -170,7 +168,7 @@ jobs:
         working-directory: app_build
         run: flutter test --reporter expanded
 
-      - name: Build offline release APK (arm64 + universal)
+      - name: Build offline release APK (universal)
         working-directory: app_build
         run: flutter build apk --release --no-tree-shake-icons
 

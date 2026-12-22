@@ -1,0 +1,161 @@
+name: build_ios
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "flutter_blueprint/**"
+      - ".github/workflows/build_ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA (100% Offline)
+    runs-on: macos-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter 3.27.4 (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.27.4"
+          cache: true
+
+      - name: Show Xcode & Flutter versions
+        shell: bash
+        run: |
+          xcodebuild -version
+          flutter --version
+
+      - name: Create iOS Flutter scaffold & copy blueprint sources
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          rm -rf app_build_ios
+          flutter create \
+            --org com.aftercall \
+            --project-name aftercall_mobile \
+            --platforms ios \
+            app_build_ios
+
+          rm -rf app_build_ios/lib app_build_ios/test
+
+          # Copy project files (100% offline — zero Firebase / zero server files).
+          cp flutter_blueprint/pubspec.yaml app_build_ios/pubspec.yaml
+          cp flutter_blueprint/analysis_options.yaml app_build_ios/analysis_options.yaml
+          cp -r flutter_blueprint/lib app_build_ios/lib
+          cp -r flutter_blueprint/test app_build_ios/test
+          cp flutter_blueprint/ios/Runner/CallObserverBridge.swift \
+            app_build_ios/ios/Runner/CallObserverBridge.swift
+
+      - name: Configure iOS 16.0 target, Bundle ID & privacy usage descriptions
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, re
+
+          # 1. Update Info.plist with required offline permission usage strings
+          info_path = "app_build_ios/ios/Runner/Info.plist"
+          with open(info_path, "rb") as f:
+              plist = plistlib.load(f)
+
+          plist["CFBundleDisplayName"] = "AfterCall"
+          plist["NSPhotoLibraryUsageDescription"] = (
+              "AfterCall selects your business contact card image and compresses it locally under 500 KB."
+          )
+          plist["NSContactsUsageDescription"] = (
+              "AfterCall reads contacts only when you import a number into your local blocklist."
+          )
+          plist["NSUserNotificationsUsageDescription"] = (
+              "AfterCall sends a local one-tap follow-up alert when a phone call ends."
+          )
+
+          with open(info_path, "wb") as f:
+              plistlib.dump(plist, f)
+          print("Updated Info.plist privacy strings.")
+
+          # 2. Bump Xcode deployment target to iOS 16.0 & align bundle identifier
+          pbx_path = "app_build_ios/ios/Runner.xcodeproj/project.pbxproj"
+          with open(pbx_path, "r", encoding="utf-8") as f:
+              pbx = f.read()
+
+          pbx = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;", "IPHONEOS_DEPLOYMENT_TARGET = 16.0;", pbx)
+          pbx = pbx.replace("com.aftercall.aftercallMobile", "com.aftercall.mobile")
+          pbx = pbx.replace("com.aftercall.aftercall_mobile", "com.aftercall.mobile")
+
+          with open(pbx_path, "w", encoding="utf-8") as f:
+              f.write(pbx)
+          print("Updated project.pbxproj to iOS 16.0.")
+
+          # 3. Ensure Podfile targets iOS 16.0 if generated
+          podfile_path = "app_build_ios/ios/Podfile"
+          if os.path.exists(podfile_path):
+              with open(podfile_path, "r", encoding="utf-8") as f:
+                  pod = f.read()
+              pod = re.sub(r"#?\s*platform :ios,\s*'[^']+'", "platform :ios, '16.0'", pod)
+              with open(podfile_path, "w", encoding="utf-8") as f:
+                  f.write(pod)
+              print("Updated Podfile platform to iOS 16.0.")
+          PY
+
+      - name: Type-check CallObserverBridge.swift against iOS SDK
+        shell: bash
+        run: |
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun swiftc -typecheck \
+            -sdk "$SDK_PATH" \
+            -target arm64-apple-ios16.0 \
+            app_build_ios/ios/Runner/CallObserverBridge.swift
+          echo "CallObserverBridge.swift type-check PASSED."
+
+      - name: Install Flutter dependencies
+        working-directory: app_build_ios
+        run: flutter pub get
+
+      - name: Generate Drift SQLite code (build_runner)
+        working-directory: app_build_ios
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyze Dart code
+        working-directory: app_build_ios
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run unit tests (DispatchDecisionEngine & PhoneNormalizer)
+        working-directory: app_build_ios
+        run: flutter test --reporter expanded
+
+      - name: Build unsigned iOS release app (no code signing required in CI)
+        working-directory: app_build_ios
+        run: flutter build ios --release --no-codesign --no-tree-shake-icons
+
+      - name: Package unsigned IPA artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts Payload
+          cp -r app_build_ios/build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -qry "artifacts/AfterCall-offline-unsigned-${GITHUB_SHA::7}.ipa" Payload
+          rm -rf Payload
+          ls -lh artifacts/
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aftercall-ios-unsigned-ipa
+          path: artifacts/*.ipa
+          retention-days: 30
+          if-no-files-found: error

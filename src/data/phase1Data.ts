@@ -36,6 +36,7 @@ import assetsScreenRaw from '../../flutter_blueprint/lib/features/assets/present
 import settingsScreenRaw from '../../flutter_blueprint/lib/features/settings/presentation/settings_screen.dart?raw';
 import contactsScreenRaw from '../../flutter_blueprint/lib/features/contacts/presentation/contacts_screen.dart?raw';
 import githubWorkflowRaw from '../../.github/workflows/build-apk.yml?raw';
+import githubIosWorkflowRaw from '../../.github/workflows/build_ios.yml?raw';
 
 export interface BlueprintFile {
   id: string;
@@ -559,6 +560,20 @@ export const PHASE1_FILES: BlueprintFile[] = [
       'Uploads downloadable APK artifact retained for 30 days',
     ],
     content: githubWorkflowRaw,
+  },
+  {
+    id: 'github-actions-ios',
+    path: '.github/workflows/build_ios.yml',
+    folder: 'CI · GitHub Actions',
+    name: 'build_ios.yml',
+    language: 'yaml',
+    summary: 'GitHub Actions macOS workflow named build_ios that configures iOS 16.0 & Info.plist privacy strings, type-checks CallObserverBridge.swift, runs tests, and packages an unsigned .ipa artifact.',
+    highlights: [
+      'Builds cleanly on macos-latest without Apple Developer certs in CI',
+      'Type-checks CallObserverBridge.swift with xcrun swiftc',
+      'Ready to sign/sideload via AltStore, Sideloadly, or Xcode',
+    ],
+    content: githubIosWorkflowRaw,
   },
 ];
 
