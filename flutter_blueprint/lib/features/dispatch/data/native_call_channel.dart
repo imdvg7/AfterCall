@@ -125,4 +125,28 @@ class NativeCallChannel {
   Future<void> resetLocalCooldownCache() async {
     await _channel.invokeMethod<bool>('resetLocalCooldownCache');
   }
+
+  /// Checks whether the opt-in WhatsApp Auto-Send AccessibilityService is enabled.
+  Future<bool> isWhatsAppAutoSendEnabled() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('isWhatsAppAutoSendEnabled');
+      return ok ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Opens Android Accessibility Settings so the user can toggle AfterCall WhatsApp Auto-Send.
+  Future<bool> openAccessibilitySettings() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('openAccessibilitySettings');
+      return ok ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 }

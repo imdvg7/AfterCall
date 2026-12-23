@@ -55,6 +55,11 @@ final activeSimsProvider = FutureProvider<List<DeviceSimInfo>>((ref) async {
   return ref.watch(nativeCallChannelProvider).getActiveSims();
 });
 
+/// True when the opt-in WhatsApp Auto-Send AccessibilityService is enabled on Android.
+final whatsappAutoSendEnabledProvider = FutureProvider<bool>((ref) async {
+  return ref.watch(nativeCallChannelProvider).isWhatsAppAutoSendEnabled();
+});
+
 /// Reactive settings stream powering Home, Rules & Settings, and Assets screens.
 final settingsStreamProvider = StreamProvider<AutomationSettingsCacheData?>((ref) {
   return ref.watch(appDatabaseProvider).watchSettings();

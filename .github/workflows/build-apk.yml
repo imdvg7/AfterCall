@@ -64,11 +64,25 @@ jobs:
           cp flutter_blueprint/android/app/src/main/AndroidManifest.xml \
             app_build/android/app/src/main/AndroidManifest.xml
           mkdir -p app_build/android/app/src/main/res/xml
-          cp flutter_blueprint/android/app/src/main/res/xml/file_paths.xml \
-            app_build/android/app/src/main/res/xml/file_paths.xml
+          cp -r flutter_blueprint/android/app/src/main/res/xml/. \
+            app_build/android/app/src/main/res/xml/
+          mkdir -p app_build/android/app/src/main/res/values
+          cp flutter_blueprint/android/app/src/main/res/values/aftercall_strings.xml \
+            app_build/android/app/src/main/res/values/aftercall_strings.xml
           mkdir -p app_build/android/app/src/main/kotlin/com/aftercall/mobile
           cp -r flutter_blueprint/android/app/src/main/kotlin/com/aftercall/mobile/. \
             app_build/android/app/src/main/kotlin/com/aftercall/mobile/
+
+          # Verify all required native & Accessibility auto-send files were copied
+          for req in \
+            app_build/android/app/src/main/res/xml/file_paths.xml \
+            app_build/android/app/src/main/res/xml/whatsapp_auto_send_service.xml \
+            app_build/android/app/src/main/res/values/aftercall_strings.xml \
+            app_build/android/app/src/main/kotlin/com/aftercall/mobile/WhatsAppAutoSendService.kt \
+            app_build/android/app/src/main/kotlin/com/aftercall/mobile/WhatsAppLaunchActivity.kt; do
+            test -f "$req" || { echo "ERROR: Missing required file $req"; exit 1; }
+          done
+          echo "All Android native + WhatsApp auto-send resources verified."
 
       - name: Configure Gradle (minSdk 26, compileSdk/targetSdk 35, WorkManager, namespace)
         shell: bash

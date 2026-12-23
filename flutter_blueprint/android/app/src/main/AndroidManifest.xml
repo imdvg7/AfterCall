@@ -80,6 +80,29 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Translucent Trampoline for Notification Tap -> Armed WhatsApp Auto-Send -->
+        <activity
+            android:name=".WhatsAppLaunchActivity"
+            android:exported="false"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Opt-In AccessibilityService: Taps Send ONLY inside armed post-call WhatsApp window -->
+        <service
+            android:name=".WhatsAppAutoSendService"
+            android:label="@string/accessibility_service_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/whatsapp_auto_send_service" />
+        </service>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -20,10 +21,10 @@ import java.io.File
  * Targets the user's selected WhatsApp package (`com.whatsapp` for personal/SIM 1
  * or `com.whatsapp.w4b` for WhatsApp Business/SIM 2).
  *
- * Uses safe Android Intents + FileProvider URIs for compressed card images.
- * When invoked from a background WorkManager job, posts a high-priority
- * one-tap notification so the message works reliably on locked/Doze Android 13-15 devices
- * without abusive Accessibility hacks.
+ * When the opt-in [WhatsAppAutoSendService] AccessibilityService is enabled:
+ * - Hands-free post-call auto-open + auto-send runs directly when the screen is awake.
+ * - If the screen is locked or Accessibility is off, posts a high-priority notification
+ *   routed through [WhatsAppLaunchActivity] so tapping it still arms auto-send cleanly.
  */
 object WhatsAppLocalSender {
 
@@ -45,20 +46,63 @@ object WhatsAppLocalSender {
             targetPackage = targetPackage,
         ) ?: return false
 
-        if (allowNotificationFallback) {
-            return postReadyNotification(context, phoneE164, targetPackage, intent)
+        val hasImage = !localImagePath.isNullOrBlank() && File(localImagePath).exists()
+        val autoSendEnabled = WhatsAppAutoSendService.isEnabled(context)
+
+        // Foreground / direct trigger from app UI
+        if (!allowNotificationFallback) {
+            if (autoSendEnabled) {
+                WhatsAppAutoSendService.arm(
+                    context = context.applicationContext,
+                    targetPackage = targetPackage,
+                    requireTextInEntry = !hasImage,
+                )
+            }
+            return try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                true
+            } catch (_: Exception) {
+                WhatsAppAutoSendService.disarm(context.applicationContext)
+                false
+            }
         }
 
-        return try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            true
-        } catch (_: Exception) {
-            false
+        // Background trigger from PostCallDispatchWorker:
+        // If Accessibility auto-send is active and screen is awake, launch directly
+        // through the AccessibilityService context (bypasses Android 10-15 BAL restriction)
+        // for 100% hands-free send.
+        val serviceInstance = WhatsAppAutoSendService.instance
+        if (autoSendEnabled && serviceInstance != null && isScreenInteractive(context)) {
+            WhatsAppAutoSendService.arm(
+                context = context.applicationContext,
+                targetPackage = targetPackage,
+                requireTextInEntry = !hasImage,
+            )
+            val launched = try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                serviceInstance.startActivity(intent)
+                true
+            } catch (_: Exception) {
+                WhatsAppAutoSendService.disarm(context.applicationContext)
+                false
+            }
+            if (launched) return true
         }
+
+        // Fallback when screen is locked or Accessibility is disabled:
+        // Route notification tap through WhatsAppLaunchActivity so auto-send arms on tap.
+        val trampolineIntent = Intent(context, WhatsAppLaunchActivity::class.java).apply {
+            putExtra(WhatsAppLaunchActivity.EXTRA_PHONE_E164, phoneE164)
+            putExtra(WhatsAppLaunchActivity.EXTRA_MESSAGE_TEXT, messageText)
+            putExtra(WhatsAppLaunchActivity.EXTRA_LOCAL_IMAGE_PATH, localImagePath)
+            putExtra(WhatsAppLaunchActivity.EXTRA_TARGET_PACKAGE, targetPackage)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        return postReadyNotification(context, phoneE164, targetPackage, trampolineIntent)
     }
 
-    private fun buildWhatsAppIntent(
+    internal fun buildWhatsAppIntent(
         context: Context,
         phoneE164: String,
         messageText: String,
@@ -93,6 +137,15 @@ object WhatsAppLocalSender {
         }
     }
 
+    private fun isScreenInteractive(context: Context): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isInteractive ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun postReadyNotification(
         context: Context,
         phoneE164: String,
@@ -121,7 +174,7 @@ object WhatsAppLocalSender {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_email)
             .setContentTitle("Send $lineLabel to $phoneE164")
-            .setContentText("Tap to send your active contact card and link.")
+            .setContentText("Tap to open & auto-send your active contact card.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)

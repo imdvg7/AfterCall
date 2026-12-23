@@ -48,6 +48,7 @@ class _AfterCallAppState extends ConsumerState<AfterCallApp>
   }
 
   Future<void> _syncPendingBackgroundEvents() async {
+    ref.invalidate(whatsappAutoSendEnabledProvider);
     try {
       final imported = await ref
           .read(offlineSyncServiceProvider)

@@ -2,8 +2,10 @@ package com.aftercall.mobile
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
@@ -103,6 +105,22 @@ class MainActivity : FlutterActivity() {
                             .remove(KEY_DAILY_SMS_MAP)
                             .apply()
                         result.success(true)
+                    }
+
+                    "isWhatsAppAutoSendEnabled" -> {
+                        result.success(WhatsAppAutoSendService.isEnabled(applicationContext))
+                    }
+
+                    "openAccessibilitySettings" -> {
+                        try {
+                            val settingsIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(settingsIntent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
                     }
 
                     else -> result.notImplemented()

@@ -63,6 +63,7 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settingsAsync = ref.watch(settingsStreamProvider);
     final simsAsync = ref.watch(activeSimsProvider);
+    final autoSendEnabled = ref.watch(whatsappAutoSendEnabledProvider).valueOrNull ?? false;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Rules & Settings')),
@@ -332,6 +333,52 @@ class SettingsScreen extends ConsumerWidget {
                               whatsappLocalPackage: selection.first,
                             );
                           },
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: autoSendEnabled
+                                ? const Color(0xFFECFDF3)
+                                : const Color(0xFFFFF7ED),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: autoSendEnabled
+                                  ? const Color(0xFFBBF7D0)
+                                  : const Color(0xFFFED7AA),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                autoSendEnabled
+                                    ? Icons.check_circle_outline
+                                    : Icons.touch_app_outlined,
+                                size: 20,
+                                color: autoSendEnabled
+                                    ? const Color(0xFF15803D)
+                                    : const Color(0xFFC2410C),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  autoSendEnabled
+                                      ? 'Auto-Send is ON. Presses Send automatically after a call.'
+                                      : 'Turn ON Accessibility so WhatsApp sends automatically instead of stopping in draft.',
+                                  style: const TextStyle(fontSize: 12, color: AppTheme.ink),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              TextButton(
+                                onPressed: () async {
+                                  await ref
+                                      .read(nativeCallChannelProvider)
+                                      .openAccessibilitySettings();
+                                },
+                                child: Text(autoSendEnabled ? 'Manage' : 'Enable'),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                       const Divider(height: 24),

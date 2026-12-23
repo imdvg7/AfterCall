@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_label">AfterCall WhatsApp Auto-Send</string>
+    <string name="accessibility_service_description">Automatically taps the Send button inside WhatsApp or WhatsApp Business only when AfterCall opens a post-call follow-up message. Disarms immediately after sending and never reads unrelated chats.</string>
+</resources>
