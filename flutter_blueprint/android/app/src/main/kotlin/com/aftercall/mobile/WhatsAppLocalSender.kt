@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.provider.ContactsContract
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -21,14 +22,23 @@ import java.io.File
  * Targets the user's selected WhatsApp package (`com.whatsapp` for personal/SIM 1
  * or `com.whatsapp.w4b` for WhatsApp Business/SIM 2).
  *
- * When the opt-in [WhatsAppAutoSendService] AccessibilityService is enabled:
- * - Hands-free post-call auto-open + auto-send runs directly when the screen is awake.
- * - If the screen is locked or Accessibility is off, posts a high-priority notification
- *   routed through [WhatsAppLaunchActivity] so tapping it still arms auto-send cleanly.
+ * Unsaved-contact fix:
+ * - WhatsApp ignores `ACTION_SEND` + `jid` for unsaved numbers and opens "Send to...".
+ * - For unsaved numbers (or text-only sends), we ALWAYS open Step 1 via
+ *   `ACTION_VIEW` (`https://api.whatsapp.com/send?phone=...`), which jumps directly
+ *   to that unsaved contact's chat. If an image card is also active, [WhatsAppAutoSendService]
+ *   automatically runs Step 2 (image send) right after Step 1 creates the chat thread.
  */
 object WhatsAppLocalSender {
 
     private const val CHANNEL_ID = "aftercall_whatsapp_ready"
+
+    data class LaunchPlan(
+        val intent: Intent,
+        val phoneDigits: String,
+        val requireTextInEntry: Boolean,
+        val followupImagePath: String?,
+    )
 
     fun openOrNotify(
         context: Context,
@@ -38,7 +48,7 @@ object WhatsAppLocalSender {
         targetPackage: String,
         allowNotificationFallback: Boolean,
     ): Boolean {
-        val intent = buildWhatsAppIntent(
+        val plan = buildLaunchPlan(
             context = context,
             phoneE164 = phoneE164,
             messageText = messageText,
@@ -46,7 +56,6 @@ object WhatsAppLocalSender {
             targetPackage = targetPackage,
         ) ?: return false
 
-        val hasImage = !localImagePath.isNullOrBlank() && File(localImagePath).exists()
         val autoSendEnabled = WhatsAppAutoSendService.isEnabled(context)
 
         // Foreground / direct trigger from app UI
@@ -55,12 +64,14 @@ object WhatsAppLocalSender {
                 WhatsAppAutoSendService.arm(
                     context = context.applicationContext,
                     targetPackage = targetPackage,
-                    requireTextInEntry = !hasImage,
+                    requireTextInEntry = plan.requireTextInEntry,
+                    phoneDigits = plan.phoneDigits,
+                    followupImagePath = plan.followupImagePath,
                 )
             }
             return try {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+                plan.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(plan.intent)
                 true
             } catch (_: Exception) {
                 WhatsAppAutoSendService.disarm(context.applicationContext)
@@ -69,19 +80,18 @@ object WhatsAppLocalSender {
         }
 
         // Background trigger from PostCallDispatchWorker:
-        // If Accessibility auto-send is active and screen is awake, launch directly
-        // through the AccessibilityService context (bypasses Android 10-15 BAL restriction)
-        // for 100% hands-free send.
         val serviceInstance = WhatsAppAutoSendService.instance
         if (autoSendEnabled && serviceInstance != null && isScreenInteractive(context)) {
             WhatsAppAutoSendService.arm(
                 context = context.applicationContext,
                 targetPackage = targetPackage,
-                requireTextInEntry = !hasImage,
+                requireTextInEntry = plan.requireTextInEntry,
+                phoneDigits = plan.phoneDigits,
+                followupImagePath = plan.followupImagePath,
             )
             val launched = try {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                serviceInstance.startActivity(intent)
+                plan.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                serviceInstance.startActivity(plan.intent)
                 true
             } catch (_: Exception) {
                 WhatsAppAutoSendService.disarm(context.applicationContext)
@@ -91,7 +101,6 @@ object WhatsAppLocalSender {
         }
 
         // Fallback when screen is locked or Accessibility is disabled:
-        // Route notification tap through WhatsAppLaunchActivity so auto-send arms on tap.
         val trampolineIntent = Intent(context, WhatsAppLaunchActivity::class.java).apply {
             putExtra(WhatsAppLaunchActivity.EXTRA_PHONE_E164, phoneE164)
             putExtra(WhatsAppLaunchActivity.EXTRA_MESSAGE_TEXT, messageText)
@@ -102,38 +111,132 @@ object WhatsAppLocalSender {
         return postReadyNotification(context, phoneE164, targetPackage, trampolineIntent)
     }
 
-    internal fun buildWhatsAppIntent(
+    internal fun buildLaunchPlan(
         context: Context,
         phoneE164: String,
         messageText: String,
         localImagePath: String?,
         targetPackage: String,
-    ): Intent? {
+    ): LaunchPlan? {
         val digitsOnly = phoneE164.replace(Regex("[^0-9]"), "")
         if (digitsOnly.isEmpty()) return null
 
-        val imageFile = localImagePath?.let { File(it) }?.takeIf { it.exists() }
+        val imageFile = localImagePath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+        val hasText = messageText.isNotBlank()
+        val isSaved = isSavedInContacts(context, phoneE164)
 
-        return if (imageFile != null) {
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                imageFile,
+        // Saved contact with image: single-step ACTION_SEND works directly with caption.
+        if (imageFile != null && isSaved) {
+            val intent = buildImageIntent(
+                context = context,
+                phoneDigits = digitsOnly,
+                imageFile = imageFile,
+                captionText = messageText,
+                targetPackage = targetPackage,
+            ) ?: return null
+            return LaunchPlan(
+                intent = intent,
+                phoneDigits = digitsOnly,
+                requireTextInEntry = false,
+                followupImagePath = null,
             )
-            Intent(Intent.ACTION_SEND).apply {
-                type = "image/*"
-                setPackage(targetPackage)
-                putExtra(Intent.EXTRA_STREAM, contentUri)
-                putExtra(Intent.EXTRA_TEXT, messageText)
-                putExtra("jid", "$digitsOnly@s.whatsapp.net")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-        } else {
+        }
+
+        // Unsaved contact (or text-only): ALWAYS open via api.whatsapp.com/send?phone=...
+        // so WhatsApp opens that exact unsaved chat directly instead of "Send to...".
+        if (hasText || imageFile == null) {
             val encodedText = Uri.encode(messageText)
             val waUri = Uri.parse("https://api.whatsapp.com/send?phone=$digitsOnly&text=$encodedText")
-            Intent(Intent.ACTION_VIEW, waUri).apply {
+            val intent = Intent(Intent.ACTION_VIEW, waUri).apply {
                 setPackage(targetPackage)
             }
+            return LaunchPlan(
+                intent = intent,
+                phoneDigits = digitsOnly,
+                requireTextInEntry = hasText,
+                followupImagePath = imageFile?.absolutePath,
+            )
+        }
+
+        // Rare case: unsaved contact AND image-only (no text configured).
+        // Send image intent directly; WhatsAppAutoSendService will match phone digits if picker appears.
+        val imageIntent = buildImageOnlyIntent(
+            context = context,
+            phoneDigits = digitsOnly,
+            imageFile = imageFile,
+            targetPackage = targetPackage,
+        ) ?: return null
+        return LaunchPlan(
+            intent = imageIntent,
+            phoneDigits = digitsOnly,
+            requireTextInEntry = false,
+            followupImagePath = null,
+        )
+    }
+
+    internal fun buildImageOnlyIntent(
+        context: Context,
+        phoneDigits: String,
+        imageFile: File,
+        targetPackage: String,
+    ): Intent? {
+        return buildImageIntent(
+            context = context,
+            phoneDigits = phoneDigits,
+            imageFile = imageFile,
+            captionText = "",
+            targetPackage = targetPackage,
+        )
+    }
+
+    private fun buildImageIntent(
+        context: Context,
+        phoneDigits: String,
+        imageFile: File,
+        captionText: String,
+        targetPackage: String,
+    ): Intent? {
+        if (!imageFile.exists()) return null
+        val contentUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            imageFile,
+        )
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            setPackage(targetPackage)
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            if (captionText.isNotBlank()) {
+                putExtra(Intent.EXTRA_TEXT, captionText)
+            }
+            putExtra("jid", "$phoneDigits@s.whatsapp.net")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun isSavedInContacts(context: Context, phoneE164: String): Boolean {
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_CONTACTS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+
+        val uri = Uri.withAppendedPath(
+            ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+            Uri.encode(phoneE164),
+        )
+        return try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(ContactsContract.PhoneLookup._ID),
+                null,
+                null,
+                null,
+            )?.use { it.moveToFirst() } ?: false
+        } catch (_: Exception) {
+            false
         }
     }
 

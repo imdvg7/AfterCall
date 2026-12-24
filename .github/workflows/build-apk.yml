@@ -82,7 +82,11 @@ jobs:
             app_build/android/app/src/main/kotlin/com/aftercall/mobile/WhatsAppLaunchActivity.kt; do
             test -f "$req" || { echo "ERROR: Missing required file $req"; exit 1; }
           done
-          echo "All Android native + WhatsApp auto-send resources verified."
+          grep -q "buildLaunchPlan" app_build/android/app/src/main/kotlin/com/aftercall/mobile/WhatsAppLocalSender.kt
+          grep -q "PHASE_TEXT_SEND" app_build/android/app/src/main/kotlin/com/aftercall/mobile/WhatsAppAutoSendService.kt
+          grep -q "PHASE_IMAGE_SEND" app_build/android/app/src/main/kotlin/com/aftercall/mobile/WhatsAppAutoSendService.kt
+          grep -q "isSendToPickerVisible" app_build/android/app/src/main/kotlin/com/aftercall/mobile/WhatsAppAutoSendService.kt
+          echo "All Android native + unsaved-contact WhatsApp auto-send resources verified."
 
       - name: Configure Gradle (minSdk 26, compileSdk/targetSdk 35, WorkManager, namespace)
         shell: bash

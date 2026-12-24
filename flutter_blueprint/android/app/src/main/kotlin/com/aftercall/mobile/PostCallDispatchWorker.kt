@@ -268,7 +268,12 @@ class PostCallDispatchWorker(
             "+$digitsOnly"
         } else {
             val prefix = if (defaultDialCode.startsWith("+")) defaultDialCode else "+$defaultDialCode"
-            if (digitsOnly.length == 10) "$prefix$digitsOnly" else "+$digitsOnly"
+            val national = if (digitsOnly.length == 11 && digitsOnly.startsWith("0")) {
+                digitsOnly.substring(1)
+            } else {
+                digitsOnly
+            }
+            if (national.length == 10) "$prefix$national" else "+$digitsOnly"
         }
     }
 

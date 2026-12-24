@@ -6,8 +6,8 @@ import android.os.Bundle
 
 /**
  * Invisible trampoline Activity launched when the user taps a post-call WhatsApp notification.
- * Arms [WhatsAppAutoSendService] right at tap time and grants FileProvider URI permission
- * cleanly from an Activity context before opening WhatsApp / WhatsApp Business.
+ * Uses [WhatsAppLocalSender.buildLaunchPlan] so unsaved contacts bypass WhatsApp's "Send to..."
+ * picker via `api.whatsapp.com/send?phone=...` and still auto-send any follow-up image card.
  */
 class WhatsAppLaunchActivity : Activity() {
 
@@ -26,7 +26,7 @@ class WhatsAppLaunchActivity : Activity() {
         val imagePath = intent.getStringExtra(EXTRA_LOCAL_IMAGE_PATH)
         val targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE) ?: "com.whatsapp"
 
-        val waIntent = WhatsAppLocalSender.buildWhatsAppIntent(
+        val plan = WhatsAppLocalSender.buildLaunchPlan(
             context = this,
             phoneE164 = phone,
             messageText = text,
@@ -34,16 +34,17 @@ class WhatsAppLaunchActivity : Activity() {
             targetPackage = targetPackage,
         )
 
-        if (waIntent != null) {
-            val hasImage = !imagePath.isNullOrBlank() && java.io.File(imagePath).exists()
+        if (plan != null) {
             WhatsAppAutoSendService.arm(
                 context = applicationContext,
                 targetPackage = targetPackage,
-                requireTextInEntry = !hasImage,
+                requireTextInEntry = plan.requireTextInEntry,
+                phoneDigits = plan.phoneDigits,
+                followupImagePath = plan.followupImagePath,
             )
-            waIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            plan.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
-                startActivity(waIntent)
+                startActivity(plan.intent)
             } catch (_: Exception) {
                 WhatsAppAutoSendService.disarm(applicationContext)
             }
